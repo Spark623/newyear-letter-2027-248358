@@ -195,6 +195,9 @@
       secretLetter:'思琪，遇见你，是我珍藏的温柔。新的一年，也想继续陪你看日出、看四季，把普通的日子过成喜欢的样子。愿你被爱包围，也永远做自由快乐的自己。——糯米',
       // 原创的新年铃声动机：轻柔上行、回落，再以高音收尾；0 表示留白
       melody:[659.25,783.99,1046.5,0,880,1046.5,1318.51,1046.5,783.99,880,1046.5,0,783.99,659.25,783.99,1046.5],
+      // 音乐音量（0～1）：手机外放偏小时可把这两个值调大，改完刷新即可
+      musicVolume:.18,
+      overtoneVolume:.03,
       noteGapMs:560
     };
 
@@ -222,6 +225,8 @@
     function openLetter(){
       if(pageOpened)return;
       pageOpened=true;
+      // 必须在点击封面的同一次用户手势中启动音频，手机浏览器才允许出声
+      startMusic();
       elements.cover.classList.add('opening');
       setTimeout(()=>{
         elements.cover.classList.add('opened');
@@ -294,12 +299,12 @@
       if(!freq||!audioContext||audioContext.state!=='running')return;
       const osc=audioContext.createOscillator(),gain=audioContext.createGain();
       const overtone=audioContext.createOscillator(),overtoneGain=audioContext.createGain();
-      osc.type='sine';osc.frequency.value=freq;overtone.type='sine';overtone.frequency.value=freq*2;
+      osc.type='sine';osc.frequency.value=freq;overtone.type='triangle';overtone.frequency.value=freq*2;
       // 柔和的钟铃包络：快速但不突兀地起音，尾音自然衰减，整体音量适中
-      gain.gain.setValueAtTime(.0001,start);gain.gain.exponentialRampToValueAtTime(.045,start+.025);gain.gain.exponentialRampToValueAtTime(.0001,start+.95);
-      overtoneGain.gain.setValueAtTime(.0001,start);overtoneGain.gain.exponentialRampToValueAtTime(.006,start+.03);overtoneGain.gain.exponentialRampToValueAtTime(.0001,start+.68);
+      gain.gain.setValueAtTime(.0001,start);gain.gain.exponentialRampToValueAtTime(CONFIG.musicVolume,start+.025);gain.gain.exponentialRampToValueAtTime(.0001,start+1.15);
+      overtoneGain.gain.setValueAtTime(.0001,start);overtoneGain.gain.exponentialRampToValueAtTime(CONFIG.overtoneVolume,start+.03);overtoneGain.gain.exponentialRampToValueAtTime(.0001,start+.78);
       osc.connect(gain).connect(audioContext.destination);overtone.connect(overtoneGain).connect(audioContext.destination);
-      osc.start(start);overtone.start(start);osc.stop(start+1);overtone.stop(start+.72);
+      osc.start(start);overtone.start(start);osc.stop(start+1.2);overtone.stop(start+.82);
     }
     function scheduleMelody(){
       clearInterval(musicTimer);
@@ -323,10 +328,10 @@
         musicPlaying=true;setMusicButton();scheduleMelody();
       }catch(error){
         musicPlaying=false;
-        elements.musicToggle.textContent='×';
-        elements.musicToggle.setAttribute('aria-label','当前浏览器无法播放合成音乐');
-        elements.musicToggle.title='当前浏览器或系统未允许播放音频';
-        elements.musicToggle.disabled=true;
+        // 启动失败时不锁死按钮，让用户可以再点一次右上角的音符重试
+        elements.musicToggle.textContent='♫';
+        elements.musicToggle.setAttribute('aria-label','点击播放音乐');
+        elements.musicToggle.title='音乐暂时没启动，请再点一下右上角的音符';
       }finally{musicStarting=false;}
     }
     function stopMusic(){
