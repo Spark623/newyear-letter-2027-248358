@@ -78,6 +78,14 @@
     }
     .music-toggle:hover { transform:scale(1.07); background:rgba(55,38,67,.8); }
     .music-toggle:focus-visible, .wish-button:focus-visible, .secret-button:focus-visible, .cover:focus-visible { outline:2px solid var(--gold); outline-offset:4px; }
+    /* 仅在浏览器拦截自动播放时出现，提示可点击右上角音符重试 */
+    .music-tip {
+      position:fixed; z-index:5; top:clamp(68px,calc(4vw + 44px),82px); right:clamp(16px,4vw,36px);
+      max-width:220px; padding:7px 11px; border-radius:12px; pointer-events:none;
+      color:#fff3ea; background:rgba(20,23,48,.88); border:1px solid rgba(243,214,154,.35);
+      font-size:11px; line-height:1.5; letter-spacing:.04em;
+    }
+    .music-tip[hidden] { display:none; }
     main {
       position:relative; z-index:2; min-height:100svh; display:flex; flex-direction:column;
       align-items:center; justify-content:center; padding:92px 20px 84px; text-align:center;
@@ -155,6 +163,7 @@
 
   <canvas id="effects" aria-hidden="true"></canvas>
   <button class="music-toggle" id="musicToggle" type="button" aria-label="播放音乐" title="播放 / 暂停音乐">♫</button>
+  <div class="music-tip" id="musicTip" role="status" aria-live="polite" hidden>轻点右上角 ♪ 开启音乐</div>
 
   <main>
     <section class="letter" aria-label="新年祝福">
@@ -209,6 +218,7 @@
       caret:document.getElementById('caret'), signoff:document.getElementById('signoff'),
       dateNote:document.getElementById('dateNote'), yearMark:document.getElementById('yearMark'),
       musicToggle:document.getElementById('musicToggle'), wishButton:document.getElementById('wishButton'),
+      musicTip:document.getElementById('musicTip'),
       wishLine:document.getElementById('wishLine'), secretButton:document.getElementById('secretButton'),
       secretLetter:document.getElementById('secretLetter'), secretText:document.getElementById('secretText'),
       canvas:document.getElementById('effects')
@@ -319,19 +329,27 @@
     async function startMusic(){
       if(musicStarting||musicPlaying)return;
       musicStarting=true;
+      let resumeTimeout=null;
       try{
         const AudioContextClass=window.AudioContext||window.webkitAudioContext;
         if(!AudioContextClass)throw new Error('unsupported');
         if(!audioContext)audioContext=new AudioContextClass();
-        await audioContext.resume();
+        // 某些手机内置浏览器会让 resume() 一直挂起；超时后释放按钮，交给用户点音符重试
+        const resumePromise=audioContext.resume();
+        const timeoutPromise=new Promise((_,reject)=>{resumeTimeout=setTimeout(()=>reject(new Error('blocked')),1200);});
+        await Promise.race([resumePromise,timeoutPromise]);
+        clearTimeout(resumeTimeout);resumeTimeout=null;
         if(audioContext.state!=='running')throw new Error('blocked');
+        elements.musicTip.hidden=true;
         musicPlaying=true;setMusicButton();scheduleMelody();
       }catch(error){
+        clearTimeout(resumeTimeout);resumeTimeout=null;
         musicPlaying=false;
         // 启动失败时不锁死按钮，让用户可以再点一次右上角的音符重试
         elements.musicToggle.textContent='♫';
         elements.musicToggle.setAttribute('aria-label','点击播放音乐');
         elements.musicToggle.title='音乐暂时没启动，请再点一下右上角的音符';
+        elements.musicTip.hidden=false;
       }finally{musicStarting=false;}
     }
     function stopMusic(){
