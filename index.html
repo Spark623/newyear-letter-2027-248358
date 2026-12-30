@@ -202,12 +202,12 @@
         '愿所有美好，都在新的一年如期而至'
       ],
       secretLetter:'思琪，遇见你，是我珍藏的温柔。新的一年，也想继续陪你看日出、看四季，把普通的日子过成喜欢的样子。愿你被爱包围，也永远做自由快乐的自己。——糯米',
-      // 原创的新年铃声动机：轻柔上行、回落，再以高音收尾；0 表示留白
-      melody:[659.25,783.99,1046.5,0,880,1046.5,1318.51,1046.5,783.99,880,1046.5,0,783.99,659.25,783.99,1046.5],
-      // 音乐音量（0～1）：手机外放偏小时可把这两个值调大，改完刷新即可
-      musicVolume:.18,
-      overtoneVolume:.03,
-      noteGapMs:560
+      // 背景音乐：温柔音乐盒版《友谊地久天长》(Auld Lang Syne，公版传统新年曲)
+      // 速度（每分钟拍数）：想更舒缓可调小到 68，想轻快些可调到 84
+      tempoBpm:76,
+      // 音乐总音量（0～1）与混响量；手机外放偏小时可把 musicVolume 调大
+      musicVolume:.78,
+      reverbAmount:.24
     };
 
     // 缓存常用元素；后续修改文案可优先从 CONFIG 开始
@@ -227,7 +227,7 @@
     const motionQuery=window.matchMedia('(prefers-reduced-motion: reduce)');
     let reducedMotion=motionQuery.matches;
     let pageOpened=false, pageRevealed=false;
-    let audioContext=null, musicTimer=null, musicPlaying=false, musicStarting=false;
+    let audioContext=null, musicTimer=null, musicPlaying=false, musicStarting=false, synth=null, resumeMusicOnReturn=false;
     let wishIndex=1, wishTimer=null, particles=[], ambientCount=0, animationFrame=null;
     let activeTypingTimer=null, secretTypingTimer=null, width=0, height=0, dpr=1;
 
@@ -298,33 +298,184 @@
     updateDate();
     setInterval(updateDate,60000);
 
-    // Web Audio 合成柔和原创旋律；不支持时在按钮上给出非弹窗提示
+    // ===== Web Audio 实时合成：温柔音乐盒版《友谊地久天长》(Auld Lang Syne) =====
+    // 旋律取自公版传统新年曲调；全部由浏览器实时发声，不加载任何外部音频文件。
+    // 这一版是舒缓的 4/4 拍：音乐盒主旋律 + 暖色铺底 + 低音 + 分解和弦 + 轻混响。
+    const MUSIC = {
+      // 和弦配置：bass 低音；pad 铺底和弦；arp 分解和弦的四个音（由低到高）
+      chords:{
+        C: {bass:65.41, pad:[130.81,196.00,261.63,329.63], arp:[261.63,329.63,392.00,523.25]},
+        G: {bass:98.00, pad:[196.00,246.94,293.66,392.00], arp:[196.00,246.94,293.66,392.00]},
+        F: {bass:87.31, pad:[174.61,220.00,261.63,349.23], arp:[174.61,220.00,261.63,349.23]},
+        Dm:{bass:73.42, pad:[146.83,220.00,293.66,349.23], arp:[293.66,349.23,440.00,587.33]}
+      },
+      // 16 小节伴奏：beat 为每小节起始拍，每小节 4 拍；第一拍前有一拍弱起
+      bars:[
+        {beat:1,chord:'C'}, {beat:5,chord:'G'}, {beat:9,chord:'C'}, {beat:13,chord:'F'},
+        {beat:17,chord:'C'}, {beat:21,chord:'G'}, {beat:25,chord:'F'}, {beat:29,chord:'C'},
+        {beat:33,chord:'C'}, {beat:37,chord:'Dm'}, {beat:41,chord:'C'}, {beat:45,chord:'F'},
+        {beat:49,chord:'C'}, {beat:53,chord:'G'}, {beat:57,chord:'F'}, {beat:61,chord:'C'}
+      ],
+      // 主旋律：[起始拍, 音高, 持续拍数]；四句各 16 拍，循环总长 64 拍
+      melody:[
+        [0,'G3',1],
+        [1,'C4',1.5],[2.5,'C4',.5],[3,'C4',1],[4,'E4',1],
+        [5,'D4',1.5],[6.5,'C4',.5],[7,'D4',1],[8,'E4',1],
+        [9,'C4',1.5],[10.5,'C4',.5],[11,'E4',1],[12,'G4',1],
+        [13,'A4',3],[16,'A4',1],
+        [17,'G4',1.5],[18.5,'E4',.5],[19,'E4',1],[20,'C4',1],
+        [21,'D4',1.5],[22.5,'C4',.5],[23,'D4',1],[24,'E4',1],
+        [25,'C4',1.5],[26.5,'A3',.5],[27,'A3',1],[28,'G3',1],
+        [29,'C4',3],[32,'A4',1],
+        [33,'G4',1.5],[34.5,'E4',.5],[35,'E4',1],[36,'C4',1],
+        [37,'D4',1.5],[38.5,'C4',.5],[39,'D4',1],[40,'A4',1],
+        [41,'G4',1.5],[42.5,'E4',.5],[43,'E4',1],[44,'G4',1],
+        [45,'A4',3],[48,'C5',1],
+        [49,'G4',1.5],[50.5,'E4',.5],[51,'E4',1],[52,'C4',1],
+        [53,'D4',1.5],[54.5,'C4',.5],[55,'D4',1],[56,'E4',1],
+        [57,'C4',1.5],[58.5,'A3',.5],[59,'A3',1],[60,'G3',1],
+        [61,'C4',3]
+      ],
+      note:{G3:196.00,A3:220.00,C4:261.63,D4:293.66,E4:329.63,G4:392.00,A4:440.00,C5:523.25},
+      totalBeats:64
+    };
+    // 生成一段轻柔的混响脉冲响应，让音乐盒尾音更温润
+    function createReverbImpulse(context){
+      const rate=context.sampleRate, length=Math.floor(rate*1.5);
+      const impulse=context.createBuffer(2,length,rate);
+      for(let channel=0;channel<2;channel++){
+        const data=impulse.getChannelData(channel);
+        for(let i=0;i<length;i++)data[i]=(Math.random()*2-1)*Math.pow(1-i/length,2.8);
+      }
+      return impulse;
+    }
+    // 创建音频总线：压缩器防削波，混响与低通滤波让整体更柔和
+    function ensureSynth(){
+      if(synth)return synth;
+      const context=audioContext;
+      const output=context.createGain();output.gain.value=CONFIG.musicVolume;
+      const compressor=context.createDynamicsCompressor();
+      compressor.threshold.value=-16;compressor.knee.value=18;compressor.ratio.value=3;
+      compressor.attack.value=.006;compressor.release.value=.25;
+      output.connect(compressor);compressor.connect(context.destination);
+      const bus=context.createGain();bus.gain.value=1;bus.connect(output);
+      try{
+        const convolver=context.createConvolver();convolver.buffer=createReverbImpulse(context);
+        const wet=context.createGain();wet.gain.value=CONFIG.reverbAmount;
+        bus.connect(convolver);convolver.connect(wet);wet.connect(output);
+      }catch(error){/* 不支持混响时直接使用干声，不影响旋律 */}
+      const padFilter=context.createBiquadFilter();
+      padFilter.type='lowpass';padFilter.frequency.value=1100;padFilter.Q.value=.35;
+      padFilter.connect(bus);
+      synth={bus,padFilter};
+      return synth;
+    }
+    // 左右声道轻微错开，让分解和弦更有环绕感；不支持声像时自动退回居中
+    function connectWithPan(node,pan,bus){
+      if(typeof audioContext.createStereoPanner==='function'){
+        const panner=audioContext.createStereoPanner();panner.pan.value=pan;
+        node.connect(panner);panner.connect(bus);
+      }else node.connect(bus);
+    }
+    // 音乐盒音色：正弦主音 + 很轻的二倍泛音和三倍泛音，起音轻、尾音柔
+    function playBell(freq,start,duration,volume,pan){
+      if(!freq||!audioContext||audioContext.state!=='running')return;
+      const context=audioContext, bus=ensureSynth().bus;
+      const env=context.createGain();
+      env.gain.setValueAtTime(.0001,start);
+      env.gain.exponentialRampToValueAtTime(volume,start+.018);
+      env.gain.exponentialRampToValueAtTime(volume*.45,start+.24);
+      env.gain.exponentialRampToValueAtTime(.0001,start+duration);
+      connectWithPan(env,pan||0,bus);
+      [[1,1,'sine'],[2.001,.22,'sine'],[3,.055,'triangle']].forEach(([ratio,level,wave])=>{
+        const osc=context.createOscillator();osc.type=wave;osc.frequency.value=freq*ratio;
+        const partial=context.createGain();partial.gain.value=level;
+        osc.connect(partial);partial.connect(env);
+        osc.start(start);osc.stop(start+duration+.06);
+      });
+    }
+    // 铺底和弦：长起音、长释放的低通三角波，像很轻的暖色弦乐
+    function playPad(notes,start,duration){
+      if(!audioContext||audioContext.state!=='running')return;
+      const context=audioContext, filter=ensureSynth().padFilter;
+      notes.forEach((freq,index)=>{
+        const osc=context.createOscillator();osc.type='triangle';osc.frequency.value=freq;
+        osc.detune.value=index%2?2:-2;
+        const env=context.createGain();
+        env.gain.setValueAtTime(.0001,start);
+        env.gain.linearRampToValueAtTime(.032,start+.48);
+        env.gain.setValueAtTime(.032,start+duration-.12);
+        env.gain.exponentialRampToValueAtTime(.0001,start+duration+.9);
+        osc.connect(env);env.connect(filter);
+        osc.start(start);osc.stop(start+duration+.95);
+      });
+    }
+    // 低音：正弦打底 + 少量高八度三角波，保证手机小喇叭也能听见
+    function playBass(freq,start,duration,volume){
+      if(!audioContext||audioContext.state!=='running')return;
+      const context=audioContext, bus=ensureSynth().bus;
+      [[1,1,'sine'],[2,.35,'triangle']].forEach(([ratio,level,wave])=>{
+        const osc=context.createOscillator();osc.type=wave;osc.frequency.value=freq*ratio;
+        const env=context.createGain();
+        env.gain.setValueAtTime(.0001,start);
+        env.gain.exponentialRampToValueAtTime(volume*level,start+.035);
+        env.gain.exponentialRampToValueAtTime(.0001,start+duration);
+        osc.connect(env);env.connect(bus);
+        osc.start(start);osc.stop(start+duration+.05);
+      });
+    }
+    // 分解和弦：轻柔拨弦感的三角波短音
+    function playPluck(freq,start,volume,pan){
+      if(!audioContext||audioContext.state!=='running')return;
+      const context=audioContext, bus=ensureSynth().bus;
+      const osc=context.createOscillator();osc.type='triangle';osc.frequency.value=freq;
+      const env=context.createGain();
+      env.gain.setValueAtTime(.0001,start);
+      env.gain.exponentialRampToValueAtTime(volume,start+.012);
+      env.gain.exponentialRampToValueAtTime(.0001,start+.9);
+      osc.connect(env);connectWithPan(env,pan||0,bus);
+      osc.start(start);osc.stop(start+.95);
+    }
     function setMusicButton(){
       elements.musicToggle.textContent=musicPlaying?'Ⅱ':'♫';
       elements.musicToggle.setAttribute('aria-label',musicPlaying?'暂停音乐':'播放音乐');
       elements.musicToggle.setAttribute('aria-pressed',String(musicPlaying));
-      elements.musicToggle.title=musicPlaying?'暂停音乐':'播放合成旋律';
+      elements.musicToggle.title=musicPlaying?'暂停音乐':'播放音乐盒旋律';
     }
-    function playNote(freq,start){
-      if(!freq||!audioContext||audioContext.state!=='running')return;
-      const osc=audioContext.createOscillator(),gain=audioContext.createGain();
-      const overtone=audioContext.createOscillator(),overtoneGain=audioContext.createGain();
-      osc.type='sine';osc.frequency.value=freq;overtone.type='triangle';overtone.frequency.value=freq*2;
-      // 柔和的钟铃包络：快速但不突兀地起音，尾音自然衰减，整体音量适中
-      gain.gain.setValueAtTime(.0001,start);gain.gain.exponentialRampToValueAtTime(CONFIG.musicVolume,start+.025);gain.gain.exponentialRampToValueAtTime(.0001,start+1.15);
-      overtoneGain.gain.setValueAtTime(.0001,start);overtoneGain.gain.exponentialRampToValueAtTime(CONFIG.overtoneVolume,start+.03);overtoneGain.gain.exponentialRampToValueAtTime(.0001,start+.78);
-      osc.connect(gain).connect(audioContext.destination);overtone.connect(overtoneGain).connect(audioContext.destination);
-      osc.start(start);overtone.start(start);osc.stop(start+1.2);overtone.stop(start+.82);
+    // 把整段旋律与小节伴奏排到 Web Audio 时间线上；start 为弱起第一拍的绝对时间，beat 为一拍秒数
+    function scheduleArrangement(start,beat){
+      const arpPattern=[0,2,1,2,3,2,1,2];
+      MUSIC.bars.forEach(bar=>{
+        const t=start+bar.beat*beat, chord=MUSIC.chords[bar.chord];
+        playPad(chord.pad,t,4*beat); // 铺底和弦贯穿一小节
+        playBass(chord.bass,t,1.8*beat,.12); // 第 1 拍低音
+        playBass(chord.bass,t+2*beat,1.7*beat,.085); // 第 3 拍轻轻再落一次
+        arpPattern.forEach((noteIndex,step)=>{ // 每小节八次分解和弦，像竖琴轻拨
+          const accent=step===0?.046:step===4?.04:.03;
+          playPluck(chord.arp[noteIndex],t+step*.5*beat,accent,step%2?.26:-.26);
+        });
+      });
+      MUSIC.melody.forEach(([beatPos,noteName,beats])=>{
+        const freq=MUSIC.note[noteName];
+        if(!freq)return;
+        const noteStart=start+beatPos*beat;
+        const ring=Math.max(1.25,Math.min(2.9,beats*beat+.85)); // 长音留更久的尾音
+        const velocity=beats>=2?.155:beats===1?.125:.108;
+        playBell(freq,noteStart,ring,velocity,0); // 主旋律
+        playBell(freq*2,noteStart+.012,Math.min(ring,.95),velocity*.16,-.12); // 很轻的高八度点缀
+      });
     }
     function scheduleMelody(){
-      clearInterval(musicTimer);
+      clearInterval(musicTimer);musicTimer=null;
       if(!musicPlaying||document.hidden||!audioContext||audioContext.state!=='running')return;
+      const beat=60/CONFIG.tempoBpm;
       const phrase=()=>{
-        if(!musicPlaying||document.hidden)return;
-        const start=audioContext.currentTime+.04;
-        CONFIG.melody.forEach((freq,index)=>playNote(freq,start+index*CONFIG.noteGapMs/1000));
+        if(!musicPlaying||document.hidden||!audioContext||audioContext.state!=='running')return;
+        scheduleArrangement(audioContext.currentTime+.08,beat);
       };
-      phrase();musicTimer=setInterval(phrase,CONFIG.melody.length*CONFIG.noteGapMs);
+      phrase();
+      // 每 64 拍循环一次：主旋律、铺底和低音同步重新开始
+      musicTimer=setInterval(phrase,Math.round(MUSIC.totalBeats*beat*1000));
     }
     async function startMusic(){
       if(musicStarting||musicPlaying)return;
@@ -354,7 +505,10 @@
     }
     function stopMusic(){
       musicPlaying=false;clearInterval(musicTimer);musicTimer=null;setMusicButton();
-      if(audioContext&&audioContext.state==='running')audioContext.suspend().catch(()=>{});
+      // 关闭旧音频上下文，把已经排程的伴奏一起结束；再次播放时从头开始，避免两段音乐叠在一起
+      const oldContext=audioContext;
+      audioContext=null;synth=null;
+      if(oldContext&&typeof oldContext.close==='function')oldContext.close().catch(()=>{});
     }
     elements.musicToggle.addEventListener('click',()=>musicPlaying?stopMusic():startMusic());
 
@@ -482,8 +636,19 @@
     function startAnimation(){if(animationFrame===null&&pageRevealed&&!reducedMotion&&!document.hidden&&ctx)animationFrame=requestAnimationFrame(animate);}
     function stopAnimation(){if(animationFrame!==null){cancelAnimationFrame(animationFrame);animationFrame=null;}}
     document.addEventListener('visibilitychange',()=>{
-      if(document.hidden){stopAnimation();clearInterval(musicTimer);musicTimer=null;if(audioContext&&audioContext.state==='running')audioContext.suspend().catch(()=>{});}
-      else{startAnimation();if(musicPlaying&&audioContext)audioContext.resume().then(scheduleMelody).catch(()=>{});}
+      if(document.hidden){
+        stopAnimation();
+        if(musicPlaying){
+          // 切到后台时结束本轮音乐并记住状态；回来看页面时再重新播放，避免新旧乐句重叠
+          resumeMusicOnReturn=true;musicPlaying=false;clearInterval(musicTimer);musicTimer=null;
+          const oldContext=audioContext;audioContext=null;synth=null;
+          if(oldContext&&typeof oldContext.close==='function')oldContext.close().catch(()=>{});
+          setMusicButton();
+        }
+      }else{
+        startAnimation();
+        if(resumeMusicOnReturn){resumeMusicOnReturn=false;startMusic();}
+      }
     });
     const onMotionChange=event=>{
       reducedMotion=event.matches;
